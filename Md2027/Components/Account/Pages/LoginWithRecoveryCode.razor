@@ -11,27 +11,28 @@
 
 <PageTitle>Recovery code verification</PageTitle>
 
-<h1>Recovery code verification</h1>
-<MudDivider />
+<MudText Typo="Typo.h3" GutterBottom="true">Recovery code verification</MudText>
+<MudDivider Class="mb-4" />
 <StatusMessage Message="@message" />
-<p>
+<MudText Typo="Typo.body1" GutterBottom="true">
     You have requested to log in with a recovery code. This login will not be remembered until you provide
     an authenticator app code at log in or disable 2FA and log in again.
-</p>
-<div class="row">
-    <div class="col-md-4">
+</MudText>
+<MudGrid>
+    <MudItem md="6">
         <EditForm Model="Input" FormName="login-with-recovery-code" OnValidSubmit="OnValidSubmitAsync" method="post">
             <DataAnnotationsValidator />
-            <ValidationSummary class="text-danger" role="alert" />
-            <div class="form-floating mb-3">
-                <InputText @bind-Value="Input.RecoveryCode" class="form-control" autocomplete="off" placeholder="RecoveryCode" />
-                <label for="recovery-code" class="form-label">Recovery Code</label>
-                <ValidationMessage For="() => Input.RecoveryCode" class="text-danger" />
-            </div>
-            <button type="submit" class="w-100 btn btn-lg btn-primary">Log in</button>
+
+            <MudStack Spacing="3">
+                <MudStaticTextField @bind-Value="Input.RecoveryCode" For="@(() => Input.RecoveryCode)"
+                                    Label="Recovery Code" Placeholder="RecoveryCode"
+                                    UserAttributes="@(new() { { "autocomplete", "off" } })" />
+
+                <MudStaticButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" FormAction="FormAction.Submit">Log in</MudStaticButton>
+            </MudStack>
         </EditForm>
-    </div>
-</div>
+    </MudItem>
+</MudGrid>
 
 @code {
     private string? message;
