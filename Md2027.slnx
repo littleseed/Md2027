@@ -2,4 +2,5 @@
   <Folder Name="/docs/">
     <File Path="docs/analisi.md" />
   </Folder>
+  <Project Path="Md2027/Md2027.csproj" />
 </Solution>

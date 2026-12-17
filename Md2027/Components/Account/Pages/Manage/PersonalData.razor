@@ -1,0 +1,60 @@
+﻿@page "/Account/Manage/PersonalData"
+
+@using Md2027.Data
+@inject UserManager<ApplicationUser> UserManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Personal Data</PageTitle>
+
+<MudText Typo="Typo.h5" GutterBottom="true">Personal data</MudText>
+<MudDivider Class="mb-4" />
+
+<StatusMessage />
+
+<MudGrid>
+    <MudItem xs="12" sm="8" md="6">
+        <MudStack Spacing="4">
+            <MudText Typo="Typo.body1">
+                Your account contains personal data that you have given us. This page allows you to download or delete that data.
+            </MudText>
+
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                <strong>Deleting this data will permanently remove your account, and this cannot be recovered.</strong>
+            </MudAlert>
+
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                <form action="Account/Manage/DownloadPersonalData" method="post">
+                    <AntiforgeryToken />
+                    <MudStaticButton Variant="Variant.Filled"
+                                     Color="Color.Primary"
+                                     StartIcon="@Icons.Material.Filled.Download"
+                                     FormAction="FormAction.Submit">
+                        Download
+                    </MudStaticButton>
+                </form>
+
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Error"
+                           StartIcon="@Icons.Material.Filled.DeleteForever"
+                           Href="Account/Manage/DeletePersonalData">
+                    Delete
+                </MudButton>
+            </MudStack>
+        </MudStack>
+    </MudItem>
+</MudGrid>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+        }
+    }
+}
+

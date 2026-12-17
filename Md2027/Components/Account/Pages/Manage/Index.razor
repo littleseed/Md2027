@@ -1,0 +1,147 @@
+﻿@page "/Account/Manage"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Md2027.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Profile</PageTitle>
+
+<MudText Typo="Typo.h5" GutterBottom="true">Profile</MudText>
+<MudDivider Class="mb-4" />
+
+<MudGrid>
+    <MudItem xs="12" sm="8" md="6" lg="5">
+        <StatusMessage />
+
+        <EditForm Model="Input" FormName="profile" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <DataAnnotationsValidator />
+
+            <MudStack Spacing="3">
+                <MudStaticTextField Value="@username"
+                                    Label="Username"
+                                    Disabled="true"
+                                    Variant="Variant.Outlined"
+                                    Placeholder="Please choose your username." />
+
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudStaticTextField For="@(() => Input.PhoneNumber)"
+                                        @bind-Value="Input.PhoneNumber"
+                                        Label="Phone Number"
+                                        Placeholder="+39 333 1234567"
+                                        HelperText="Enter a phone number to receive a verification SMS."
+                                        Variant="Variant.Outlined"
+                                        UserAttributes="@(new() { { "autocomplete", "tel" } })" />
+
+                    @if (isPhoneConfirmed)
+                    {
+                        <MudChip T="string"
+                                 Color="Color.Success"
+                                 Icon="@Icons.Material.Filled.CheckCircle"
+                                 Variant="Variant.Outlined">
+                            Verified
+                        </MudChip>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(phoneNumber))
+                    {
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Warning"
+                                   Href="@($"Account/Manage/VerifyPhoneNumber?phoneNumber={Uri.EscapeDataString(phoneNumber)}")">
+                            Verify
+                        </MudButton>
+                    }
+                </MudStack>
+
+                <MudStaticButton Variant="Variant.Filled"
+                                 Color="Color.Primary"
+                                 Size="Size.Large"
+                                 FullWidth="true"
+                                 FormAction="FormAction.Submit">
+                    Save
+                </MudStaticButton>
+            </MudStack>
+        </EditForm>
+    </MudItem>
+</MudGrid>
+
+@code {
+    private ApplicationUser? user;
+    private string? username;
+    private string? phoneNumber;
+    private bool isPhoneConfirmed;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        username = await UserManager.GetUserNameAsync(user);
+        phoneNumber = await UserManager.GetPhoneNumberAsync(user);
+        isPhoneConfirmed = !string.IsNullOrWhiteSpace(phoneNumber) && await UserManager.IsPhoneNumberConfirmedAsync(user);
+
+        Input.PhoneNumber ??= phoneNumber;
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        var normalizedInput = Input.PhoneNumber?.Trim();
+
+        // If the user cleared their phone number, remove it directly
+        if (string.IsNullOrWhiteSpace(normalizedInput))
+        {
+            if (!string.IsNullOrWhiteSpace(phoneNumber))
+            {
+                var setPhoneResult = await UserManager.SetPhoneNumberAsync(user, null);
+                if (!setPhoneResult.Succeeded)
+                {
+                    RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to remove phone number.", HttpContext);
+                    return;
+                }
+
+                await SignInManager.RefreshSignInAsync(user);
+                RedirectManager.RedirectToCurrentPageWithStatus("Your phone number has been removed.", HttpContext);
+            }
+            return;
+        }
+
+        // If the number changed (or wasn't verified yet), redirect to VerifyPhoneNumber
+        // UserManager.ChangePhoneNumberAsync on that page will save AND mark it as confirmed once the SMS code is entered
+        if (normalizedInput != phoneNumber || !isPhoneConfirmed)
+        {
+            RedirectManager.RedirectTo(
+                "Account/Manage/VerifyPhoneNumber",
+                new() { ["phoneNumber"] = normalizedInput });
+            return;
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToCurrentPageWithStatus("Your profile has been updated.", HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Phone]
+        [Display(Name = "Phone number")]
+        public string? PhoneNumber { get; set; }
+    }
+}

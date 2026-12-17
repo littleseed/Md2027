@@ -1,0 +1,168 @@
+﻿@page "/Account/Login"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Identity
+@using Md2027.Data
+
+@inject SignInManager<ApplicationUser> SignInManager
+@inject ILogger<Login> Logger
+@inject NavigationManager NavigationManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Log in</PageTitle>
+
+<MudText Typo="Typo.h3" GutterBottom="true">Log in</MudText>
+<MudDivider Class="mb-4" />
+
+<MudGrid Spacing="4">
+    <MudItem xs="12" md="6">
+        <StatusMessage Message="@errorMessage" />
+        
+        <EditForm EditContext="editContext" method="post" OnSubmit="LoginUser" FormName="login">
+            <DataAnnotationsValidator />
+
+            <MudText GutterBottom="true" Typo="Typo.h6" Class="mb-3">Use a local account to log in.</MudText>
+
+            <MudStack Spacing="3">
+                <MudStaticTextField For="@(() => Input.Email)"
+                                    @bind-Value="Input.Email"
+                                    Label="Email"
+                                    Placeholder="name@example.com"
+                                    Variant="Variant.Outlined"
+                                    UserAttributes="@(new() { { "autocomplete", "username webauthn" }, { "aria-required", "true" } })" />
+
+                <MudStaticTextField For="@(() => Input.Password)"
+                                    @bind-Value="Input.Password"
+                                    Label="Password"
+                                    InputType="InputType.Password"
+                                    Placeholder="password"
+                                    Variant="Variant.Outlined"
+                                    UserAttributes="@(new() { { "autocomplete", "current-password" }, { "aria-required", "true" } })" />
+
+                <MudStaticCheckBox For="@(() => Input.RememberMe)"
+                                   @bind-Value="Input.RememberMe"
+                                   Color="Color.Primary">
+                    Remember me
+                </MudStaticCheckBox>
+
+                <MudStaticButton Variant="Variant.Filled"
+                                 Color="Color.Primary"
+                                 Size="Size.Large"
+                                 FullWidth="true"
+                                 FormAction="FormAction.Submit">
+                    Log in
+                </MudStaticButton>
+
+                <PasskeySubmit Operation="PasskeyOperation.Request"
+                               Name="Input.Passkey"
+                               EmailName="Input.Email"
+                               class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-large mud-width-full mud-ripple">
+                    Log in with a passkey
+                </PasskeySubmit>
+            </MudStack>
+        </EditForm>
+
+        <MudStack Spacing="1" Class="mt-5">
+            <MudLink Href="Account/ForgotPassword" Typo="Typo.body2">Forgot your password?</MudLink>
+            <MudLink Href="@(NavigationManager.GetUriWithQueryParameters("Account/Register", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))" Typo="Typo.body2">Register as a new user</MudLink>
+            <MudLink Href="Account/ResendEmailConfirmation" Typo="Typo.body2">Resend email confirmation</MudLink>
+        </MudStack>
+    </MudItem>
+
+    <MudItem xs="12" md="6">
+        <MudText GutterBottom="true" Typo="Typo.h6" Class="mb-3">Use another service to log in.</MudText>
+        <ExternalLoginPicker />
+    </MudItem>
+</MudGrid>
+
+@code {
+    private string? errorMessage;
+    private EditContext editContext = default!;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        editContext = new EditContext(Input);
+
+        if (HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            // Clear the existing external cookie to ensure a clean login process
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        }
+    }
+
+    public async Task LoginUser()
+    {
+        if (!string.IsNullOrEmpty(Input.Passkey?.Error))
+        {
+            errorMessage = $"Error: {Input.Passkey.Error}";
+            return;
+        }
+
+        SignInResult result;
+        if (!string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
+        {
+            // When performing passkey sign-in, don't perform form validation.
+            result = await SignInManager.PasskeySignInAsync(Input.Passkey.CredentialJson);
+        }
+        else
+        {
+            // If doing a password sign-in, validate the form.
+            if (!editContext.Validate())
+            {
+                return;
+            }
+
+            // This doesn't count login failures towards account lockout
+            // To enable password failures to trigger account lockout, set lockoutOnFailure: true
+            result = await SignInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: false);
+        }
+
+        if (result.Succeeded)
+        {
+            Logger.LogInformation("User logged in.");
+            RedirectManager.RedirectTo(ReturnUrl);
+        }
+        else if (result.RequiresTwoFactor)
+        {
+            RedirectManager.RedirectTo(
+                "Account/LoginWith2fa",
+                new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe });
+        }
+        else if (result.IsLockedOut)
+        {
+            Logger.LogWarning("User account locked out.");
+            RedirectManager.RedirectTo("Account/Lockout");
+        }
+        else
+        {
+            errorMessage = "Error: Invalid login attempt.";
+        }
+    }
+
+    private sealed class InputModel
+    {
+        [Required]
+        [EmailAddress]
+        public string Email { get; set; } = "";
+
+        [Required]
+        [DataType(DataType.Password)]
+        public string Password { get; set; } = "";
+
+        [Display(Name = "Remember me?")]
+        public bool RememberMe { get; set; }
+
+        public PasskeyInputModel? Passkey { get; set; }
+    }
+}

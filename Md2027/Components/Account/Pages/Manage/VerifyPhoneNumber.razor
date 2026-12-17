@@ -1,0 +1,151 @@
+﻿@page "/Account/Manage/VerifyPhoneNumber"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.Extensions.Options
+@using Md2027.Data
+@using Md2027.Services
+@inject ISmsSender SmsSender
+@inject IOptions<OpenapiSmsSettings> SmsSettingsOptions
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Verify phone number</PageTitle>
+
+<MudText Typo="Typo.h5" GutterBottom="true">Verify phone number</MudText>
+<MudDivider Class="mb-4" />
+
+<MudGrid>
+    <MudItem xs="12" sm="8" md="6" lg="4">
+        <StatusMessage Message="@message" />
+
+        <MudText Typo="Typo.body1" Class="mb-4">
+            We sent a verification code to <strong>@PhoneNumber</strong>. Enter the code below to confirm your number.
+        </MudText>
+
+        <EditForm Model="Input" FormName="verify-phone" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <input type="hidden" name="PhoneNumber" value="@PhoneNumber" />
+            <DataAnnotationsValidator />
+
+            <MudStack Spacing="3">
+                <MudStaticTextField For="@(() => Input.Code)"
+                @bind-Value="Input.Code"
+                Label="Verification code"
+                Variant="Variant.Outlined"
+                UserAttributes="@(new() { { "autocomplete", "one-time-code" } })" />
+
+                <MudStaticButton Variant="Variant.Filled"
+                Color="Color.Primary"
+                Size="Size.Large"
+                FullWidth="true"
+                FormAction="FormAction.Submit">
+                    Confirm phone number
+                </MudStaticButton>
+            </MudStack>
+        </EditForm>
+    </MudItem>
+</MudGrid>
+
+@code {
+    private const string OtpSessionKey = "VerifyPhoneNumber_Otp";
+
+    private string? message;
+    private ApplicationUser? user;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? PhoneNumber { get; set; }
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null || string.IsNullOrWhiteSpace(PhoneNumber))
+        {
+            RedirectManager.RedirectTo("Account/Manage");
+            return;
+        }
+
+        // Send SMS only on initial GET request, not on form POST
+        if (HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            if (SmsSettingsOptions.Value.Mode == SmsSendMode.Otp)
+            {
+                var otpResult = await SmsSender.SendOtpAsync(PhoneNumber);
+                if (!otpResult.Success || string.IsNullOrEmpty(otpResult.Otp))
+                {
+                    message = "Error: Unable to send the verification code. Please try again later.";
+                }
+                else
+                {
+                    HttpContext.Session.SetString(OtpSessionKey, otpResult.Otp);
+                }
+            }
+            else
+            {
+                var code = await UserManager.GenerateChangePhoneNumberTokenAsync(user, PhoneNumber);
+                var smsSent = await SmsSender.SendSmsAsync(PhoneNumber, $"Your security verification code is: {code}");
+                if (!smsSent)
+                {
+                    message = "Error: Unable to send the verification code. Please try again later.";
+                }
+            }
+        }
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null || string.IsNullOrWhiteSpace(PhoneNumber))
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        if (SmsSettingsOptions.Value.Mode == SmsSendMode.Otp)
+        {
+            var expectedOtp = HttpContext.Session.GetString(OtpSessionKey);
+            if (string.IsNullOrEmpty(expectedOtp) || !string.Equals(expectedOtp, Input.Code, StringComparison.Ordinal))
+            {
+                message = "Error: Invalid verification code.";
+                return;
+            }
+
+            HttpContext.Session.Remove(OtpSessionKey);
+
+            user.PhoneNumber = PhoneNumber;
+            user.PhoneNumberConfirmed = true;
+            var updateResult = await UserManager.UpdateAsync(user);
+            if (!updateResult.Succeeded)
+            {
+                message = "Error: Invalid verification code.";
+                return;
+            }
+        }
+        else
+        {
+            var result = await UserManager.ChangePhoneNumberAsync(user, PhoneNumber, Input.Code);
+            if (!result.Succeeded)
+            {
+                message = "Error: Invalid verification code.";
+                return;
+            }
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToWithStatus("Account/Manage", "Your phone number has been verified.", HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Required]
+        [Display(Name = "Verification code")]
+        public string Code { get; set; } = string.Empty;
+    }
+}
