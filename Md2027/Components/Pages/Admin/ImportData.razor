@@ -1,0 +1,74 @@
+@page "/admin/import-data"
+@rendermode InteractiveServer
+
+@using Microsoft.AspNetCore.Authorization
+@using Md2027.Services
+
+@attribute [Authorize]
+
+@inject DataImportService ImportService
+@inject IWebHostEnvironment Env
+
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<PageTitle>Import dati Tesserati</PageTitle>
+
+<MudText Typo="Typo.h3" GutterBottom="true">Import dati Tesserati</MudText>
+<MudText Typo="Typo.body1" Class="mb-4">
+    Importa i dati da file JSON presenti nella cartella <code>TempData</code> nelle tabelle
+    Stagioni, Discipline, Persone, Societa, Tessere e TesseratiPerSquadra.
+</MudText>
+
+<MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@isRunning" OnClick="RunImportAsync">
+    @(isRunning ? "Importazione in corso..." : "Avvia import")
+</MudButton>
+
+@if (isRunning)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="my-4" />
+}
+
+@if (errorMessage is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mt-4">@errorMessage</MudAlert>
+}
+
+@if (log.Count > 0)
+{
+    <MudPaper Class="pa-4 mt-4" Elevation="0" Outlined="true">
+        @foreach (var line in log)
+        {
+            <MudText Typo="Typo.body2">@line</MudText>
+        }
+    </MudPaper>
+}
+
+@code {
+    private bool isRunning;
+    private string? errorMessage;
+    private List<string> log = new();
+
+    private async Task RunImportAsync()
+    {
+        isRunning = true;
+        errorMessage = null;
+        log = new();
+        StateHasChanged();
+
+        try
+        {
+            var folder = Path.Combine(Env.ContentRootPath, "TempData");
+            log = await ImportService.ImportAllAsync(folder);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isRunning = false;
+        }
+    }
+}

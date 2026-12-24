@@ -25,6 +25,10 @@
                 <MudButton Href="Account/Login" Color="Color.Inherit">Login</MudButton>
             </NotAuthorized>
         </AuthorizeView>
+        @if (_isNavigating)
+        {
+            <MudProgressLinear Color="Color.Secondary" Indeterminate="true" Class="loading-progress-appbar" />
+        }
     </MudAppBar>
     <MudDrawer id="nav-drawer" @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="2">
         <NavMenu />
@@ -44,6 +48,7 @@
 @code {
     private bool _drawerOpen = true;
     private string? currentUrl;
+    private bool _isNavigating;
 
     protected override void OnInitialized()
     {
@@ -54,7 +59,17 @@
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
         currentUrl = NavigationManager.ToBaseRelativePath(e.Location);
+        _isNavigating = true;
         StateHasChanged();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (_isNavigating)
+        {
+            _isNavigating = false;
+            InvokeAsync(StateHasChanged);
+        }
     }
 
     public void Dispose()

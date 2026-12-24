@@ -63,6 +63,9 @@ builder.Services.AddSession(options =>
 });
 builder.Services.AddHttpContextAccessor();
 
+builder.Services.AddScoped<DataImportService>();
+
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

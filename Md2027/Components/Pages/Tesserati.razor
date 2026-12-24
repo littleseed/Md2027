@@ -1,0 +1,208 @@
+@page "/tesserati"
+@rendermode InteractiveServer
+
+@using Microsoft.EntityFrameworkCore
+@using Md2027.Data
+@using Md2027.Data.Entities
+
+@inject ApplicationDbContext DbContext
+
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<PageTitle>Tesserati</PageTitle>
+
+<MudText Typo="Typo.h3" GutterBottom="true">Tesserati</MudText>
+<MudText Typo="Typo.body1" Class="mb-4">Elenco dei tesserati (tessere).</MudText>
+
+<MudGrid Class="mb-4">
+    <MudItem xs="12" sm="4">
+        <MudAutocomplete T="Stagione" @bind-Value="SelectedStagione" Label="Stagione" Clearable="true"
+                          ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(s => s?.Descrizione)"
+                          SearchFunc="@SearchStagioni" AnchorOrigin="Origin.BottomCenter" />
+    </MudItem>
+    <MudItem xs="12" sm="4">
+        <MudAutocomplete T="Societa" @bind-Value="SelectedSocieta" Label="Società" Clearable="true"
+                          ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(s => s?.RagioneSociale)"
+                          SearchFunc="@SearchSocieta" AnchorOrigin="Origin.BottomCenter" />
+    </MudItem>
+    <MudItem xs="12" sm="4">
+        <MudAutocomplete T="Disciplina" @bind-Value="SelectedDisciplina" Label="Disciplina" Clearable="true"
+                          ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(d => d?.Descrizione)"
+                          SearchFunc="@SearchDiscipline" AnchorOrigin="Origin.BottomCenter" />
+    </MudItem>
+    <MudItem xs="12">
+        <MudTextField T="string" @bind-Value="SearchText"
+                      Label="Cerca (cognome, nome o numero tessera)" Clearable="true"
+                      Immediate="true" DebounceInterval="300" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+    </MudItem>
+</MudGrid>
+
+@if (TesseratiList is null)
+{
+    <MudProgressCircular Color="Color.Default" Indeterminate="true" />
+}
+else
+{
+    <MudTable Items="TesseratiList" Hover="true" SortLabel="Sort By" Elevation="0" AllowUnsorted="false">
+        <HeaderContent>
+            <MudTh><MudTableSortLabel T="Tessera" InitialDirection="SortDirection.Ascending" SortBy="GetCognome">Cognome</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel T="Tessera" SortBy="GetNome">Nome</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel T="Tessera" SortBy="GetNumeroTessera">Numero tessera</MudTableSortLabel></MudTh>
+            <MudTh>Tipo</MudTh>
+            <MudTh><MudTableSortLabel T="Tessera" SortBy="GetDataTessera">Data tessera</MudTableSortLabel></MudTh>
+            <MudTh>Stagione</MudTh>
+            <MudTh>Società</MudTh>
+            <MudTh>Disciplina</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Cognome">@context.Persona?.Cognome</MudTd>
+            <MudTd DataLabel="Nome">@context.Persona?.Nome</MudTd>
+            <MudTd DataLabel="Numero tessera">@context.NumeroTessera</MudTd>
+            <MudTd DataLabel="Tipo">@context.TipoTessera</MudTd>
+            <MudTd DataLabel="Data tessera">@context.DataTessera.ToString("dd/MM/yyyy")</MudTd>
+            <MudTd DataLabel="Stagione">@context.Stagione?.Descrizione</MudTd>
+            <MudTd DataLabel="Società">@context.Societa?.RagioneSociale</MudTd>
+            <MudTd DataLabel="Disciplina">@context.Disciplina?.Descrizione</MudTd>
+        </RowTemplate>
+        <PagerContent>
+            <MudTablePager PageSizeOptions="new int[] { 25, 50, 100 }" />
+        </PagerContent>
+    </MudTable>
+}
+
+@code {
+    private List<Stagione> Stagioni { get; set; } = new();
+    private List<Societa> Societa { get; set; } = new();
+    private List<Disciplina> Discipline { get; set; } = new();
+    private List<Tessera>? TesseratiList { get; set; }
+
+    private int? _filterIdStagione;
+    private int? FilterIdStagione
+    {
+        get => _filterIdStagione;
+        set { _filterIdStagione = value; _ = LoadTesseratiAsync(); }
+    }
+
+    private int? _filterIdSocieta;
+    private int? FilterIdSocieta
+    {
+        get => _filterIdSocieta;
+        set { _filterIdSocieta = value; _ = LoadTesseratiAsync(); }
+    }
+
+    private int? _filterIdDisciplina;
+    private int? FilterIdDisciplina
+    {
+        get => _filterIdDisciplina;
+        set { _filterIdDisciplina = value; _ = LoadTesseratiAsync(); }
+    }
+
+    private Stagione? _selectedStagione;
+    private Stagione? SelectedStagione
+    {
+        get => _selectedStagione;
+        set { _selectedStagione = value; FilterIdStagione = value?.Id; }
+    }
+
+    private Societa? _selectedSocieta;
+    private Societa? SelectedSocieta
+    {
+        get => _selectedSocieta;
+        set { _selectedSocieta = value; FilterIdSocieta = value?.Id; }
+    }
+
+    private Disciplina? _selectedDisciplina;
+    private Disciplina? SelectedDisciplina
+    {
+        get => _selectedDisciplina;
+        set { _selectedDisciplina = value; FilterIdDisciplina = value?.Id; }
+    }
+
+    private Task<IEnumerable<Stagione>> SearchStagioni(string? value, CancellationToken token)
+    {
+        IEnumerable<Stagione> result = string.IsNullOrWhiteSpace(value)
+            ? Stagioni
+            : Stagioni.Where(s => s.Descrizione.Contains(value, StringComparison.OrdinalIgnoreCase));
+
+        return Task.FromResult(result);
+    }
+
+    private Task<IEnumerable<Societa>> SearchSocieta(string? value, CancellationToken token)
+    {
+        IEnumerable<Societa> result = string.IsNullOrWhiteSpace(value)
+            ? Societa
+            : Societa.Where(s => s.RagioneSociale.Contains(value, StringComparison.OrdinalIgnoreCase));
+
+        return Task.FromResult(result);
+    }
+
+    private Task<IEnumerable<Disciplina>> SearchDiscipline(string? value, CancellationToken token)
+    {
+        IEnumerable<Disciplina> result = string.IsNullOrWhiteSpace(value)
+            ? Discipline
+            : Discipline.Where(d => d.Descrizione.Contains(value, StringComparison.OrdinalIgnoreCase));
+
+        return Task.FromResult(result);
+    }
+
+    private string? _searchText;
+    private string? SearchText
+    {
+        get => _searchText;
+        set { _searchText = value; _ = LoadTesseratiAsync(); }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Stagioni = await DbContext.Stagioni.AsNoTracking().OrderByDescending(s => s.Id).ToListAsync();
+        Societa = await DbContext.Societa.AsNoTracking().OrderBy(s => s.RagioneSociale).ToListAsync();
+        Discipline = await DbContext.Discipline.AsNoTracking().OrderBy(d => d.Descrizione).ToListAsync();
+
+        await LoadTesseratiAsync();
+    }
+
+    private static object GetCognome(Tessera x) => x.Persona?.Cognome ?? string.Empty;
+    private static object GetNome(Tessera x) => x.Persona?.Nome ?? string.Empty;
+    private static object GetNumeroTessera(Tessera x) => x.NumeroTessera;
+    private static object GetDataTessera(Tessera x) => x.DataTessera;
+
+    private async Task LoadTesseratiAsync()
+    {
+        var query = DbContext.Tessere
+            .AsNoTracking()
+            .Include(t => t.Persona)
+            .Include(t => t.Stagione)
+            .Include(t => t.Societa)
+            .Include(t => t.Disciplina)
+            .AsQueryable();
+
+        if (FilterIdStagione is not null)
+        {
+            query = query.Where(t => t.IdStagione == FilterIdStagione);
+        }
+
+        if (FilterIdSocieta is not null)
+        {
+            query = query.Where(t => t.IdSocieta == FilterIdSocieta);
+        }
+
+        if (FilterIdDisciplina is not null)
+        {
+            query = query.Where(t => t.IdDisciplina == FilterIdDisciplina);
+        }
+
+        if (!string.IsNullOrWhiteSpace(SearchText))
+        {
+            var search = SearchText.Trim();
+            query = query.Where(t =>
+                (t.Persona != null && EF.Functions.Like(t.Persona.Cognome, $"%{search}%")) ||
+                (t.Persona != null && EF.Functions.Like(t.Persona.Nome, $"%{search}%")) ||
+                EF.Functions.Like(t.NumeroTessera, $"%{search}%"));
+        }
+
+        TesseratiList = await query.ToListAsync();
+        StateHasChanged();
+    }
+}
