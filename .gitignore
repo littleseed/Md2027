@@ -485,3 +485,8 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Local import data and machine-specific settings
+/Md2027/TempData/*.json
+/Md2027/appsettingsHome*.json
+/Md2027/appsettingsWork*.json

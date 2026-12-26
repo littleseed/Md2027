@@ -19,6 +19,7 @@
 <MudText Typo="Typo.body1" Class="mb-4">
     Importa i dati da file JSON presenti nella cartella <code>TempData</code> nelle tabelle
     Stagioni, Discipline, Persone, Societa, Tessere e TesseratiPerSquadra.
+    Gli Id devono corrispondere alle rispettive chiavi univoche; in caso di conflitto, l'intera importazione viene annullata.
 </MudText>
 
 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@isRunning" OnClick="RunImportAsync">

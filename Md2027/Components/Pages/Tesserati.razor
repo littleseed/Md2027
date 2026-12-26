@@ -1,11 +1,13 @@
 @page "/tesserati"
 @rendermode InteractiveServer
+@implements IDisposable
 
 @using Microsoft.EntityFrameworkCore
 @using Md2027.Data
 @using Md2027.Data.Entities
 
-@inject ApplicationDbContext DbContext
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@inject ILogger<Tesserati> Logger
 
 <MudPopoverProvider />
 <MudDialogProvider />
@@ -18,30 +20,41 @@
 
 <MudGrid Class="mb-4">
     <MudItem xs="12" sm="4">
-        <MudAutocomplete T="Stagione" @bind-Value="SelectedStagione" Label="Stagione" Clearable="true"
+        <MudAutocomplete T="Stagione" @bind-Value="SelectedStagione" @bind-Value:after="LoadTesseratiAsync" Label="Stagione" Clearable="true"
                           ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(s => s?.Descrizione)"
                           SearchFunc="@SearchStagioni" AnchorOrigin="Origin.BottomCenter" />
     </MudItem>
     <MudItem xs="12" sm="4">
-        <MudAutocomplete T="Societa" @bind-Value="SelectedSocieta" Label="Società" Clearable="true"
+        <MudAutocomplete T="Societa" @bind-Value="SelectedSocieta" @bind-Value:after="LoadTesseratiAsync" Label="Società" Clearable="true"
                           ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(s => s?.RagioneSociale)"
                           SearchFunc="@SearchSocieta" AnchorOrigin="Origin.BottomCenter" />
     </MudItem>
     <MudItem xs="12" sm="4">
-        <MudAutocomplete T="Disciplina" @bind-Value="SelectedDisciplina" Label="Disciplina" Clearable="true"
+        <MudAutocomplete T="Disciplina" @bind-Value="SelectedDisciplina" @bind-Value:after="LoadTesseratiAsync" Label="Disciplina" Clearable="true"
                           ResetValueOnEmptyText="true" CoerceText="false" ToStringFunc="@(d => d?.Descrizione)"
                           SearchFunc="@SearchDiscipline" AnchorOrigin="Origin.BottomCenter" />
     </MudItem>
     <MudItem xs="12">
-        <MudTextField T="string" @bind-Value="SearchText"
+        <MudTextField T="string" @bind-Value="SearchText" @bind-Value:after="LoadTesseratiAsync"
                       Label="Cerca (cognome, nome o numero tessera)" Clearable="true"
                       Immediate="true" DebounceInterval="300" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
     </MudItem>
 </MudGrid>
 
-@if (TesseratiList is null)
+@if (isLoading)
 {
-    <MudProgressCircular Color="Color.Default" Indeterminate="true" />
+    <MudPaper Class="pa-4 d-flex align-center gap-4" Elevation="0" Outlined="true">
+        <MudProgressCircular Color="Color.Default" Indeterminate="true" />
+        <MudText>Caricamento tesserati in corso...</MudText>
+    </MudPaper>
+}
+else if (loadError is not null)
+{
+    <MudAlert Severity="Severity.Error">@loadError</MudAlert>
+}
+else if (TesseratiList is null)
+{
+    <MudText>Seleziona un filtro o inserisci un testo per cercare i tesserati.</MudText>
 }
 else
 {
@@ -73,94 +86,40 @@ else
 }
 
 @code {
-    private List<Stagione> Stagioni { get; set; } = new();
-    private List<Societa> Societa { get; set; } = new();
-    private List<Disciplina> Discipline { get; set; } = new();
     private List<Tessera>? TesseratiList { get; set; }
+    private Stagione? SelectedStagione { get; set; }
+    private Societa? SelectedSocieta { get; set; }
+    private Disciplina? SelectedDisciplina { get; set; }
+    private string? SearchText { get; set; }
+    private CancellationTokenSource? loadCancellation;
+    private bool isLoading;
+    private string? loadError;
 
-    private int? _filterIdStagione;
-    private int? FilterIdStagione
+    private async Task<IEnumerable<Stagione>> SearchStagioni(string? value, CancellationToken token)
     {
-        get => _filterIdStagione;
-        set { _filterIdStagione = value; _ = LoadTesseratiAsync(); }
+        await using var db = await DbContextFactory.CreateDbContextAsync(token);
+        var query = db.Stagioni.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(value))
+            query = query.Where(s => s.Descrizione.Contains(value));
+        return await query.OrderByDescending(s => s.Id).ToListAsync(token);
     }
 
-    private int? _filterIdSocieta;
-    private int? FilterIdSocieta
+    private async Task<IEnumerable<Societa>> SearchSocieta(string? value, CancellationToken token)
     {
-        get => _filterIdSocieta;
-        set { _filterIdSocieta = value; _ = LoadTesseratiAsync(); }
+        await using var db = await DbContextFactory.CreateDbContextAsync(token);
+        var query = db.Societa.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(value))
+            query = query.Where(s => s.RagioneSociale.Contains(value));
+        return await query.OrderBy(s => s.RagioneSociale).ToListAsync(token);
     }
 
-    private int? _filterIdDisciplina;
-    private int? FilterIdDisciplina
+    private async Task<IEnumerable<Disciplina>> SearchDiscipline(string? value, CancellationToken token)
     {
-        get => _filterIdDisciplina;
-        set { _filterIdDisciplina = value; _ = LoadTesseratiAsync(); }
-    }
-
-    private Stagione? _selectedStagione;
-    private Stagione? SelectedStagione
-    {
-        get => _selectedStagione;
-        set { _selectedStagione = value; FilterIdStagione = value?.Id; }
-    }
-
-    private Societa? _selectedSocieta;
-    private Societa? SelectedSocieta
-    {
-        get => _selectedSocieta;
-        set { _selectedSocieta = value; FilterIdSocieta = value?.Id; }
-    }
-
-    private Disciplina? _selectedDisciplina;
-    private Disciplina? SelectedDisciplina
-    {
-        get => _selectedDisciplina;
-        set { _selectedDisciplina = value; FilterIdDisciplina = value?.Id; }
-    }
-
-    private Task<IEnumerable<Stagione>> SearchStagioni(string? value, CancellationToken token)
-    {
-        IEnumerable<Stagione> result = string.IsNullOrWhiteSpace(value)
-            ? Stagioni
-            : Stagioni.Where(s => s.Descrizione.Contains(value, StringComparison.OrdinalIgnoreCase));
-
-        return Task.FromResult(result);
-    }
-
-    private Task<IEnumerable<Societa>> SearchSocieta(string? value, CancellationToken token)
-    {
-        IEnumerable<Societa> result = string.IsNullOrWhiteSpace(value)
-            ? Societa
-            : Societa.Where(s => s.RagioneSociale.Contains(value, StringComparison.OrdinalIgnoreCase));
-
-        return Task.FromResult(result);
-    }
-
-    private Task<IEnumerable<Disciplina>> SearchDiscipline(string? value, CancellationToken token)
-    {
-        IEnumerable<Disciplina> result = string.IsNullOrWhiteSpace(value)
-            ? Discipline
-            : Discipline.Where(d => d.Descrizione.Contains(value, StringComparison.OrdinalIgnoreCase));
-
-        return Task.FromResult(result);
-    }
-
-    private string? _searchText;
-    private string? SearchText
-    {
-        get => _searchText;
-        set { _searchText = value; _ = LoadTesseratiAsync(); }
-    }
-
-    protected override async Task OnInitializedAsync()
-    {
-        Stagioni = await DbContext.Stagioni.AsNoTracking().OrderByDescending(s => s.Id).ToListAsync();
-        Societa = await DbContext.Societa.AsNoTracking().OrderBy(s => s.RagioneSociale).ToListAsync();
-        Discipline = await DbContext.Discipline.AsNoTracking().OrderBy(d => d.Descrizione).ToListAsync();
-
-        await LoadTesseratiAsync();
+        await using var db = await DbContextFactory.CreateDbContextAsync(token);
+        var query = db.Discipline.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(value))
+            query = query.Where(d => d.Descrizione.Contains(value));
+        return await query.OrderBy(d => d.Descrizione).ToListAsync(token);
     }
 
     private static object GetCognome(Tessera x) => x.Persona?.Cognome ?? string.Empty;
@@ -170,39 +129,75 @@ else
 
     private async Task LoadTesseratiAsync()
     {
-        var query = DbContext.Tessere
-            .AsNoTracking()
-            .Include(t => t.Persona)
-            .Include(t => t.Stagione)
-            .Include(t => t.Societa)
-            .Include(t => t.Disciplina)
-            .AsQueryable();
+        loadCancellation?.Cancel();
+        loadCancellation = null;
+        loadError = null;
 
-        if (FilterIdStagione is not null)
+        var stagioneId = SelectedStagione?.Id;
+        var societaId = SelectedSocieta?.Id;
+        var disciplinaId = SelectedDisciplina?.Id;
+        var search = SearchText?.Trim();
+        if (stagioneId is null && societaId is null && disciplinaId is null && string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(t => t.IdStagione == FilterIdStagione);
+            TesseratiList = null;
+            isLoading = false;
+            return;
         }
 
-        if (FilterIdSocieta is not null)
-        {
-            query = query.Where(t => t.IdSocieta == FilterIdSocieta);
-        }
+        using var cancellation = new CancellationTokenSource();
+        loadCancellation = cancellation;
+        isLoading = true;
 
-        if (FilterIdDisciplina is not null)
+        try
         {
-            query = query.Where(t => t.IdDisciplina == FilterIdDisciplina);
-        }
+            await using var db = await DbContextFactory.CreateDbContextAsync(cancellation.Token);
+            var query = db.Tessere
+                .AsNoTracking()
+                .Include(t => t.Persona)
+                .Include(t => t.Stagione)
+                .Include(t => t.Societa)
+                .Include(t => t.Disciplina)
+                .AsQueryable();
 
-        if (!string.IsNullOrWhiteSpace(SearchText))
+            if (stagioneId is not null)
+                query = query.Where(t => t.IdStagione == stagioneId);
+            if (societaId is not null)
+                query = query.Where(t => t.IdSocieta == societaId);
+            if (disciplinaId is not null)
+                query = query.Where(t => t.IdDisciplina == disciplinaId);
+            if (!string.IsNullOrWhiteSpace(search))
+                query = query.Where(t =>
+                    (t.Persona != null && EF.Functions.Like(t.Persona.Cognome, $"%{search}%")) ||
+                    (t.Persona != null && EF.Functions.Like(t.Persona.Nome, $"%{search}%")) ||
+                    EF.Functions.Like(t.NumeroTessera, $"%{search}%"));
+
+            var results = await query.ToListAsync(cancellation.Token);
+            if (ReferenceEquals(loadCancellation, cancellation))
+                TesseratiList = results;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            var search = SearchText.Trim();
-            query = query.Where(t =>
-                (t.Persona != null && EF.Functions.Like(t.Persona.Cognome, $"%{search}%")) ||
-                (t.Persona != null && EF.Functions.Like(t.Persona.Nome, $"%{search}%")) ||
-                EF.Functions.Like(t.NumeroTessera, $"%{search}%"));
         }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Errore durante il caricamento dei tesserati.");
+            if (ReferenceEquals(loadCancellation, cancellation))
+                loadError = "Errore durante il caricamento dei tesserati. Riprova.";
+        }
+        finally
+        {
+            if (ReferenceEquals(loadCancellation, cancellation))
+            {
+                loadCancellation = null;
+                isLoading = false;
+            }
+        }
+    }
 
-        TesseratiList = await query.ToListAsync();
-        StateHasChanged();
+    public void Dispose()
+    {
+        var cancellation = loadCancellation;
+        loadCancellation = null;
+        cancellation?.Cancel();
     }
 }

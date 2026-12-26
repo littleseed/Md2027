@@ -76,7 +76,7 @@ DELETE FROM Duplicates WHERE RowNum > 1;";
             await createStaging.ExecuteNonQueryAsync();
         }
 
-        using (var bulkCopy = new SqlBulkCopy(connection, SqlBulkCopyOptions.TableLock, transaction)
+        using (var bulkCopy = new SqlBulkCopy(connection, SqlBulkCopyOptions.TableLock | SqlBulkCopyOptions.KeepIdentity, transaction)
         {
             DestinationTableName = stagingTable,
             BatchSize = 5000,
@@ -91,34 +91,40 @@ DELETE FROM Duplicates WHERE RowNum > 1;";
             await bulkCopy.WriteToServerAsync(table);
         }
 
-        // Deduplicate the staging table on the primary key, keeping only one row per key
-        // (in case the source file contains the same Id more than once).
-        await DeduplicateStagingAsync(connection, transaction, stagingTable, keyColumns, keyColumns);
-
-        // Also deduplicate on the alternate unique business key (if any), keeping the row with the
-        // highest primary key value (assumed to be the most recent export). Without this, two staging
-        // rows with different Ids but the same alternate key (e.g. CodiceFiscale) would both pass the
-        // NOT EXISTS check on INSERT and then conflict with each other against the unique index.
-        if (alternateKeyColumns is { Length: > 0 })
-        {
-            await DeduplicateStagingAsync(connection, transaction, stagingTable, alternateKeyColumns, keyColumns);
-        }
-
         var columnNames = table.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToArray();
         var updateColumns = columnNames.Where(c => !keyColumns.Contains(c, StringComparer.OrdinalIgnoreCase)).ToArray();
-
-        // When matching by primary key, never overwrite the alternate unique business key columns:
-        // if the source row's Id happens to coincide with a target row that currently belongs to a
-        // different business entity (e.g. CodiceFiscale reused/reassigned across exports), writing the
-        // source's alternate key value could collide with another, different target row that already
-        // holds that same value, causing a "duplicate key" error on the UPDATE itself.
-        var primaryUpdateColumns = alternateKeyColumns is { Length: > 0 }
-            ? updateColumns.Where(c => !alternateKeyColumns.Contains(c, StringComparer.OrdinalIgnoreCase)).ToArray()
-            : updateColumns;
-
         var onClause = string.Join(" AND ", keyColumns.Select(k => $"target.[{k}] = source.[{k}]"));
         var insertColumns = string.Join(", ", columnNames.Select(c => $"[{c}]"));
         var insertValues = string.Join(", ", columnNames.Select(c => $"source.[{c}]"));
+
+        if (alternateKeyColumns is { Length: > 0 })
+        {
+            var keys = string.Join(", ", keyColumns.Select(c => $"[{c}]"));
+            var alternateKeys = string.Join(", ", alternateKeyColumns.Select(c => $"[{c}]"));
+            var alternateOnClause = string.Join(" AND ", alternateKeyColumns.Select(k => $"target.[{k}] = source.[{k}]"));
+            var validationSql = $@"
+IF EXISTS (
+    SELECT {keys} FROM (SELECT DISTINCT {keys}, {alternateKeys} FROM {stagingTable}) AS pairs
+    GROUP BY {keys} HAVING COUNT(*) > 1
+) OR EXISTS (
+    SELECT {alternateKeys} FROM (SELECT DISTINCT {keys}, {alternateKeys} FROM {stagingTable}) AS pairs
+    GROUP BY {alternateKeys} HAVING COUNT(*) > 1
+) OR EXISTS (
+    SELECT 1 FROM [{tableName}] AS target
+    INNER JOIN {stagingTable} AS source ON {onClause}
+    WHERE NOT ({alternateOnClause})
+) OR EXISTS (
+    SELECT 1 FROM [{tableName}] AS target
+    INNER JOIN {stagingTable} AS source ON {alternateOnClause}
+    WHERE NOT ({onClause})
+)
+    THROW 50000, 'Conflitto tra Id e chiave aziendale nella tabella {tableName}. Importazione annullata.', 1;";
+
+            await using var validation = new SqlCommand(validationSql, connection, transaction) { CommandTimeout = 600 };
+            await validation.ExecuteNonQueryAsync();
+        }
+
+        await DeduplicateStagingAsync(connection, transaction, stagingTable, keyColumns, keyColumns);
 
         var sqlBuilder = new StringBuilder();
         if (hasIdentity)
@@ -126,46 +132,20 @@ DELETE FROM Duplicates WHERE RowNum > 1;";
             sqlBuilder.AppendLine($"SET IDENTITY_INSERT [{tableName}] ON;");
         }
 
-        // UPDATE: match by primary key first, then (if not matched) by the alternate unique business key.
-        // Using separate UPDATE statements (instead of a single MERGE) tolerates the situation where
-        // multiple staging rows would otherwise match the same target row via different key combinations.
-        if (primaryUpdateColumns.Length > 0)
+        if (updateColumns.Length > 0)
         {
-            var updateClause = string.Join(", ", primaryUpdateColumns.Select(c => $"target.[{c}] = source.[{c}]"));
-
+            var updateClause = string.Join(", ", updateColumns.Select(c => $"target.[{c}] = source.[{c}]"));
             sqlBuilder.AppendLine($@"
 UPDATE target SET {updateClause}
 FROM [{tableName}] AS target
 INNER JOIN {stagingTable} AS source ON {onClause};");
         }
 
-        if (alternateKeyColumns is { Length: > 0 } && updateColumns.Length > 0)
-        {
-            var updateClause = string.Join(", ", updateColumns.Select(c => $"target.[{c}] = source.[{c}]"));
-            var alternateOnClause = string.Join(" AND ", alternateKeyColumns.Select(k => $"target.[{k}] = source.[{k}]"));
-            var notAlreadyUpdatedClause = string.Join(" AND ", keyColumns.Select(k => $"target.[{k}] <> source.[{k}]"));
-
-            sqlBuilder.AppendLine($@"
-UPDATE target SET {updateClause}
-FROM [{tableName}] AS target
-INNER JOIN {stagingTable} AS source ON {alternateOnClause}
-WHERE {notAlreadyUpdatedClause};");
-        }
-
-        // INSERT: only rows that do not already exist in the target table, matching by primary key
-        // and, if present, by the alternate unique business key.
-        var notExistsClauses = new List<string> { $"NOT EXISTS (SELECT 1 FROM [{tableName}] AS target WHERE {onClause})" };
-        if (alternateKeyColumns is { Length: > 0 })
-        {
-            var alternateOnClause = string.Join(" AND ", alternateKeyColumns.Select(k => $"target.[{k}] = source.[{k}]"));
-            notExistsClauses.Add($"NOT EXISTS (SELECT 1 FROM [{tableName}] AS target WHERE {alternateOnClause})");
-        }
-
         sqlBuilder.AppendLine($@"
 INSERT INTO [{tableName}] ({insertColumns})
 SELECT {insertValues}
 FROM {stagingTable} AS source
-WHERE {string.Join(" AND ", notExistsClauses)};");
+WHERE NOT EXISTS (SELECT 1 FROM [{tableName}] AS target WHERE {onClause});");
 
         if (hasIdentity)
         {
