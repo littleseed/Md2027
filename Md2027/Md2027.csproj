@@ -8,6 +8,13 @@
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Remove="TempData\**" />
+    <Content Remove="TempData\**" />
+    <EmbeddedResource Remove="TempData\**" />
+    <None Remove="TempData\**" />
+  </ItemGroup>
+
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.*" />
